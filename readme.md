@@ -14,3 +14,12 @@ It contains these main directories:
 
 Information on setting up the Raspberry Pi environment is at https://github.com/somervda/solar/blob/master/working/rpi-setup.md
 Notes on setting up the apache-wsgi-flask configuration is at https://github.com/somervda/solar/blob/master/solarwww/flask-apache2-setup.md
+
+## Updating the web site
+
+Apache is doing something weird everytime it restarts it reverts to an old copy of the web site. I don't know why. But as a fix do the following steps after a reboot
+
+- Copy the solarui files to /pi/home/solar/solarui
+- sudo cp -r /home/pi/solar/solarui/. /var/www/html/.
+
+It should work until the next reboot
