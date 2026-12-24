@@ -60,7 +60,7 @@ git pull --ff-only &&
 From `/home/pi/solar`, start Uvicorn:
 
 ```sh
-.venv/bin/python -m uvicorn --app-dir shared solarwww.solarwww:app --interface asgi3 --lifespan on --host 127.0.0.1 --port 8000
+.venv/bin/python -m uvicorn --app-dir shared solarwww.solarwww:app --interface asgi3 --lifespan on --host 0.0.0.0 --port 8000
 ```
 
 In another shell on the Pi:
@@ -85,11 +85,17 @@ PYTHONPATH=shared .venv/bin/python -c 'import solarwww.solarwww as module; print
 
 This should print `/home/pi/solar/solarwww/solarwww.py` and `<class 'fastapi.applications.FastAPI'>`. If you see a Flask app at that path even after pulling, check `git status --short` for a local copy of the old file before replacing it. Once the import is correct, restart Uvicorn using the command above. It requires the ASGI lifespan protocol so an incompatible app fails at startup.
 
-### Connect an existing UI
+### Serve the web UI
 
-The Angular UI is maintained separately. Update its API base URL to `http://<pi-host>:8000/api` if it connects directly, and bind Uvicorn to the Pi's LAN IP instead of `127.0.0.1`. For a UI served from a different origin, set `SOLAR_CORS_ORIGINS` to a comma-separated list of allowed origins (for example, `http://localhost:4200`). The API has no authentication, so restrict direct access to a trusted network.
+Copy the built Angular files into `/home/pi/solar/solarui/` so `index.html` is at `/home/pi/solar/solarui/index.html` and its CSS, JavaScript, and other assets are alongside it or in their original subdirectories. The UI build is maintained separately and is not tracked in this repository. Set the UI's API base URL to `/api` so the page and API use the same origin.
 
-To keep an existing same-origin UI URL, forward `/api/` from its web server to Uvicorn, preserving the `/api/` prefix. When migrating from Apache, remove the old `WSGIScriptAlias /api` and associated mod_wsgi configuration from the active site. Uvicorn listens on port 8000 in this example; update any client or proxy that still points to the old listener. Request logs go to Uvicorn's output.
+Restart `solarwww.service` after deploying the UI, then open `http://solar.local:8000/`. If the `solarui/` directory is absent at startup, the API and `/docs` are still available and `/` returns HTTP 404.
+
+The example command and service use `--host 0.0.0.0` to listen on all IPv4 interfaces. Clients use the Pi's hostname or actual IP address. For a UI served from a different origin, set `SOLAR_CORS_ORIGINS` to a comma-separated list of allowed origins (for example, `http://localhost:4200`). The API has no authentication, so restrict direct access to a trusted network.
+
+If you previously installed the service with `--host 127.0.0.1`, run `sudo systemctl edit --full solarwww.service` and change it to `--host 0.0.0.0` in `ExecStart`. Run `sudo systemctl daemon-reload` and `sudo systemctl restart solarwww.service`. Check that `sudo ss -ltnp 'sport = :8000'` shows `0.0.0.0:8000`, then try `curl -4 -i http://solar.local:8000/api/cache` from another machine.
+
+To keep the existing port 80 URL (`http://solar.local/`), configure its web server to forward requests to Uvicorn on port 8000, preserving the request path. When migrating from Apache, remove the old `WSGIScriptAlias /api` and associated mod_wsgi configuration from the active site. Request logs go to Uvicorn's output.
 
 ### Start at boot
 
@@ -103,7 +109,7 @@ After=network.target
 [Service]
 User=pi
 WorkingDirectory=/home/pi/solar
-ExecStart=/home/pi/solar/.venv/bin/python -m uvicorn --app-dir shared solarwww.solarwww:app --interface asgi3 --lifespan on --host 127.0.0.1 --port 8000
+ExecStart=/home/pi/solar/.venv/bin/python -m uvicorn --app-dir shared solarwww.solarwww:app --interface asgi3 --lifespan on --host 0.0.0.0 --port 8000
 Restart=on-failure
 
 [Install]
@@ -117,5 +123,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now solarwww.service
 sudo journalctl -u solarwww.service -f
 ```
+
+If Uvicorn reports `address already in use`, check the listener with `sudo ss -ltnp 'sport = :8000'`. If the foreground test server is still running, stop it with `Ctrl+C` in its own terminal, then run `sudo systemctl restart solarwww.service` and `systemctl is-active solarwww.service`. Pressing `Ctrl+C` in `journalctl -f` only stops the log viewer. If another application needs port 8000, choose a different port in the unit and update any clients or proxy to match.
 
 Run `solardaemon` separately to collect history and apply the automatic rules. See the [daemon service setup](working/rpi-setup.md#set-up-solardaemon).

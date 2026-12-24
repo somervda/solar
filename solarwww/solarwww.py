@@ -1,11 +1,13 @@
 import os
 import socket
 import time
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 
 from renogy import Renogy
 from solarlogger import SolarLogger
@@ -237,3 +239,7 @@ def rigctl(operation: str):
 
 
 app.include_router(api)
+
+ui_directory = Path(__file__).resolve().parents[1] / "solarui"
+if ui_directory.is_dir():
+    app.mount("/", StaticFiles(directory=ui_directory, html=True), name="solarui")
