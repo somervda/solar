@@ -97,6 +97,8 @@ If you previously installed the service with `--host 127.0.0.1`, run `sudo syste
 
 To keep the existing port 80 URL (`http://solar.local/`), configure its web server to forward requests to Uvicorn on port 8000, preserving the request path. When migrating from Apache, remove the old `WSGIScriptAlias /api` and associated mod_wsgi configuration from the active site. Request logs go to Uvicorn's output.
 
+If Angular reports HTTP status `0` but the API works with `curl`, check the page origin in the browser console with `window.location.origin`. `http://solar.local` (port 80) and `http://solar.local:8000` are different origins. Open the UI on port 8000 and use `/api` as the API base URL, or set `SOLAR_CORS_ORIGINS` to the exact origin of the separately served page. For example, use `http://solar.local` for the port 80 site. Restart the service after changing the environment variable.
+
 ### Start at boot
 
 After testing the foreground command, stop it and save the following as `/etc/systemd/system/solarwww.service`. This unit assumes the checkout is owned by `pi`.
