@@ -1,32 +1,32 @@
+import os
 import socket
-from tokenize import Number
-from flask import Flask, jsonify
+import time
+from typing import Optional
+
+from fastapi import APIRouter, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import PlainTextResponse
+
 from renogy import Renogy
 from solarlogger import SolarLogger
 from solarrelay import SolarRelay
 from solarcache import SolarCache
 import settings
-import time
-from datetime import datetime
 
 
-app = Flask(__name__)
+app = FastAPI(title="Solar Shed API")
+api = APIRouter(prefix="/api")
+
+cors_origins = [
+    origin.strip()
+    for origin in os.getenv("SOLAR_CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if cors_origins:
+    app.add_middleware(CORSMiddleware, allow_origins=cors_origins)
 
 
-def netcat(host, port, content):
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.connect((host, int(port)))
-    s.sendall(content.encode())
-    s.shutdown(socket.SHUT_WR)
-    while True:
-        data = s.recv(4096)
-        if not data:
-            break
-        return data
-    s.close()
-
-
-@app.route("/renogystatus")
+@api.get("/renogystatus")
 def renogystatus():
     r = Renogy()
     data = {}
@@ -40,133 +40,98 @@ def renogystatus():
     data["outputCurrent"] = r.outputCurrent
     data["chargingMode"] = r.chargingMode
     data["chargingModeDesc"] = r.chargingModeDesc
-    # flask converts dictionary objects to json
     return data
 
 
-# renogyhistory has three possible route structures depending on what parameters are passed
-# No parameters will return last 24 hours of data
-# One parameter - will return data starting from the time (epoch seconds) passed
-# two parameters - will return data starting from the first time and ending at the second
-# Note: times are number of seconds since the start of the epoch
-# e.g. http://<host>/solar/renogyhistory/<start>/<end>
-@app.route("/renogyhistory/<start>/<end>")
-@app.route("/renogyhistory/<start>")
-@app.route("/renogyhistory")
-def renogyhistory(start=0, end=0):
-    # Check the start and end values are integers
+def history_bounds(start, end):
+    now = int(time.time())
+    return (
+        now - (24 * 60 * 60) if start is None else int(start),
+        now if end is None else int(end),
+    )
+
+
+@api.get("/renogyhistory/{start}/{end}")
+@api.get("/renogyhistory/{start}")
+@api.get("/renogyhistory")
+def renogyhistory(start: Optional[str] = None, end: Optional[str] = None):
     try:
-        _start = int(start)
-        _end = int(end)
-    except:
-        return "Start/End values not integer(s).", 400
-    if start == 0:
-        start = (time.time() - (24 * 60 * 60))
-    if end == 0:
-        end = time.time()
-    with open("/home/pi/solar/logs/solarwww.log", "a") as logging_file:
-        logging_file.write("{} start:{} end:{}\n".format(
-            datetime.now(), start, end))
-    sl = SolarLogger()
-    log = sl.getLogData(int(start), int(end))
-    # Convert the data from getLogData (Tab delimited) to a dictionary object
+        start_time, end_time = history_bounds(start, end)
+    except ValueError:
+        return PlainTextResponse("Start/End values not integer(s).", status_code=400)
+    log = SolarLogger().getLogData(start_time, end_time)
     data = []
-    logEntries = log.split("\n")
-    for logEntry in logEntries:
-        entryItems = logEntry.split("\t")
-        if len(entryItems) >= 4:
-            entryArray = [int(entryItems[0]), float(entryItems[1]), float(entryItems[2]), float(
-                entryItems[3])]
-            data.append(entryArray)
-    # flask converts dictionary objects to json
-    return jsonify(data)
+    for entry in log.splitlines():
+        fields = entry.split("\t")
+        if len(fields) >= 4:
+            data.append([int(fields[0]), float(fields[1]), float(fields[2]), float(fields[3])])
+    return data
 
 
-@app.route("/panelhistory/<start>/<end>")
-@app.route("/panelhistory/<start>")
-@app.route("/panelhistory")
-def panelhistory(start=0, end=0):
-    # Check the start and end values are integers
+@api.get("/panelhistory/{start}/{end}")
+@api.get("/panelhistory/{start}")
+@api.get("/panelhistory")
+def panelhistory(start: Optional[str] = None, end: Optional[str] = None):
     try:
-        _start = int(start)
-        _end = int(end)
-    except:
-        return "Start/End values not integer(s).", 400
-    if start == 0:
-        start = (time.time() - (24 * 60 * 60))
-    if end == 0:
-        end = time.time()
-    with open("/home/pi/solar/logs/solarwww.log", "a") as logging_file:
-        logging_file.write("{} start:{} end:{}\n".format(
-            datetime.now(), start, end))
-    sl = SolarLogger()
-    log = sl.getLogData(int(start), int(end))
-    # Convert the data from getLogData (Tab delimited) to a dictionary object
+        start_time, end_time = history_bounds(start, end)
+    except ValueError:
+        return PlainTextResponse("Start/End values not integer(s).", status_code=400)
+    log = SolarLogger().getLogData(start_time, end_time)
     data = []
-    logEntries = log.split("\n")
-    for logEntry in logEntries:
-        entryItems = logEntry.split("\t")
-        if len(entryItems) == 8:
-            # entryArray = [int(entryItems[0])]
-            entryArray = [int(entryItems[0]), float(entryItems[5]), float(
-                entryItems[6]), float(entryItems[7])]
-            data.append(entryArray)
-            # data[int(entryItems[0])] = entryArray
-    # flask converts dictionary objects to json
-    return jsonify(data)
+    for entry in log.splitlines():
+        fields = entry.split("\t")
+        if len(fields) == 8:
+            data.append([int(fields[0]), float(fields[5]), float(fields[6]), float(fields[7])])
+    return data
 
 
-@app.route("/webcam/<state>")
-def webcam(state):
-    if not (state == "on" or state == "off"):
-        return "Webcam value must be on or off", 400
+@api.get("/webcam/{state}", response_class=PlainTextResponse)
+def webcam(state: str):
+    if state not in ("on", "off"):
+        return PlainTextResponse("Webcam value must be on or off", status_code=400)
     sr = SolarRelay()
     if state == "on":
         sr.webcamOn(True)
-    if state == "off":
+    else:
         sr.webcamOff()
     return ""
 
 
-@app.route("/rig/<state>")
-def rig(state):
-    if not (state == "on" or state == "off"):
-        return "Rig value must be on or off", 400
+@api.get("/rig/{state}", response_class=PlainTextResponse)
+def rig(state: str):
+    if state not in ("on", "off"):
+        return PlainTextResponse("Rig value must be on or off", status_code=400)
     sr = SolarRelay()
     if state == "on":
         rigState = sr.rigOn(True)
-        if rigState == "":
-            return ""
-        else:
-            return rigState, 400
+        if rigState:
+            return PlainTextResponse(rigState, status_code=400)
     else:
         sr.rigOff()
-        return ""
+    return ""
 
 
-@app.route("/mumble/<state>")
-def mumble(state):
-    if not (state == "on" or state == "off"):
-        return "Mumble value must be on or off", 400
+@api.get("/mumble/{state}", response_class=PlainTextResponse)
+def mumble(state: str):
+    if state not in ("on", "off"):
+        return PlainTextResponse("Mumble value must be on or off", status_code=400)
     sr = SolarRelay()
     if state == "on":
         mumbleState = sr.mumbleOn()
-        if mumbleState == "":
-            return ""
-        else:
-            return mumbleState, 400
+        if mumbleState:
+            return PlainTextResponse(mumbleState, status_code=400)
     else:
         sr.mumbleOff()
-        return ""
+    return ""
 
 
-@app.route("/mumble")
+@api.get("/mumble", response_class=PlainTextResponse)
 def mumbleState():
     sr = SolarRelay()
     return sr.getMumbleState()
 
 
-@app.route("/cache")
+@api.get("/cache")
 def cache():
     sc = SolarCache()
     data = {}
@@ -179,94 +144,96 @@ def cache():
     data["rigExpiryMinutes"] = sc.rigExpiryMinutes
     data["rigExpiry"] = sc.rigExpiry
     data["rigOn"] = sc.rigOn
-    # flask converts dictionary objects to json
     return data
 
-# Cache variables update services
 
-
-@app.route("/cache/powerSaveLevel/<value>")
-def powerSaveLevel(value):
-    # Check the value is an integer
+@api.get("/cache/powerSaveLevel/{value}", response_class=PlainTextResponse)
+def powerSaveLevel(value: str):
     try:
         _value = int(value)
-    except:
-        return "Value is not integer.", 400
+    except ValueError:
+        return PlainTextResponse("Value is not integer.", status_code=400)
     if _value < 0 or _value > 100:
-        return "Invalid Value: Must be 0-100", 400
+        return PlainTextResponse("Invalid Value: Must be 0-100", status_code=400)
     sc = SolarCache()
     sc.powerSaveLevel = _value
     sc.writeCache()
     return ""
 
 
-@app.route("/cache/webcamTurnOffTime/<value>")
-def webcamTurnOffTime(value):
-    sc = SolarCache()
+@api.get("/cache/webcamTurnOffTime/{value}", response_class=PlainTextResponse)
+def webcamTurnOffTime(value: str):
     if value == "None":
         # Special value to reset the value
+        sc = SolarCache()
         sc.webcamTurnOffTime = None
         sc.writeCache()
         return ""
-    # Check the value is an integer
     try:
         _value = int(value)
-    except:
-        return "Value is not integer.", 400
+    except ValueError:
+        return PlainTextResponse("Value is not integer.", status_code=400)
     if _value < 0 or (_value > 6 and _value < 18) or _value > 23:
-        return "Invalid Value: Must be an hour between 6PM and 6AM (18-23 or 0-6)", 400
+        return PlainTextResponse(
+            "Invalid Value: Must be an hour between 6PM and 6AM (18-23 or 0-6)",
+            status_code=400,
+        )
+    sc = SolarCache()
     sc.webcamTurnOffTime = _value
     sc.writeCache()
     return ""
 
 
-@app.route("/cache/webcamRunAtNight/<value>")
-def webcamRunAtNight(value):
+@api.get("/cache/webcamRunAtNight/{value}", response_class=PlainTextResponse)
+def webcamRunAtNight(value: str):
+    if value not in ("True", "False"):
+        return PlainTextResponse("Value is not True or False.", status_code=400)
     sc = SolarCache()
-    if not (value == "True" or value == "False"):
-        return "Value is not True or False.", 400
-    if value == "True":
-        sc.webcamRunAtNight = True
-    else:
-        sc.webcamRunAtNight = False
+    sc.webcamRunAtNight = value == "True"
     sc.writeCache()
     return ""
 
 
-@app.route("/cache/webcamExpiryMinutes/<value>")
-def webcamExpiryMinutes(value):
-    # Check the value is an integer
+@api.get("/cache/webcamExpiryMinutes/{value}", response_class=PlainTextResponse)
+def webcamExpiryMinutes(value: str):
     try:
         _value = int(value)
-    except:
-        return "Value is not integer.", 400
+    except ValueError:
+        return PlainTextResponse("Value is not integer.", status_code=400)
     if _value <= 0 or _value > 180:
-        return "Invalid Value: Must be 1-180 minutes", 400
+        return PlainTextResponse("Invalid Value: Must be 1-180 minutes", status_code=400)
     sc = SolarCache()
     sc.webcamExpiryMinutes = _value
     sc.writeCache()
     return ""
 
 
-@app.route("/cache/rigExpiryMinutes/<value>")
-def rigExpiryMinutes(value):
-    # Check the value is an integer
+@api.get("/cache/rigExpiryMinutes/{value}", response_class=PlainTextResponse)
+def rigExpiryMinutes(value: str):
     try:
         _value = int(value)
-    except:
-        return "Value is not integer.", 400
+    except ValueError:
+        return PlainTextResponse("Value is not integer.", status_code=400)
     if _value <= 0 or _value > 180:
-        return "Invalid Value: Must be 1-180 minutes", 400
+        return PlainTextResponse("Invalid Value: Must be 1-180 minutes", status_code=400)
     sc = SolarCache()
     sc.rigExpiryMinutes = _value
     sc.writeCache()
     return ""
 
 
-@app.route("/rigctl/<operation>")
-def rigctl(operation=""):
+@api.get("/rigctl/{operation}", response_class=PlainTextResponse)
+def rigctl(operation: str):
     try:
-        # return netcat("127.0.0.1", 4532, "\\" + operation).decode("utf-8"), 200, {'Content-Type': 'text/plain; charset=utf-8'}
-        return netcat(settings.HOST, 4532, "\\" + operation).decode("utf-8"), 200, {'Content-Type': 'text/plain; charset=utf-8'}
-    except Exception as e:
-        return "rigctl failed:", 500
+        with socket.create_connection((settings.HOST, 4532), timeout=5) as connection:
+            connection.sendall(("\\" + operation).encode("utf-8"))
+            connection.shutdown(socket.SHUT_WR)
+            reply = connection.recv(4096)
+        if reply:
+            return reply.decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        pass
+    return PlainTextResponse("rigctl failed:", status_code=500)
+
+
+app.include_router(api)

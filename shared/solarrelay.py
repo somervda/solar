@@ -54,7 +54,7 @@ class SolarRelay:
 
         # Fire up mumble client as a background, headless process
         # Comment out required option
-        # Option 1 - Show mumble gui so sound interface wizard can be run and stored for www-data user
+        # Option 1 - Show the Mumble GUI to configure audio for the service user.
         # os.system("export DISPLAY=PowerSpec-G703.home:0;nohup mumble mumble://rig:@rpi3.home 2> /dev/null &")
 
         # Option 2 -Hide GUI once config is setup.
