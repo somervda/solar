@@ -18,26 +18,49 @@ Solar Shed runs on a Raspberry Pi connected to a Renogy charge controller. It mo
 ## Set up a Raspberry Pi
 
 1. Follow the [Raspberry Pi setup notes](working/rpi-setup.md) to enable the hardware serial port without a serial login shell and to configure the daemon and optional Mumble and radio hardware. Run the daemon and API as the same user, with access to the serial port and GPIO.
-2. Clone the repository to `/home/pi/solar`. The shared cache and log modules currently use absolute paths under that directory. If you deploy elsewhere, update those paths as well as the commands below.
+2. Clone the repository to `/home/pi/solar`. If you already have a checkout there, update it with `git -C /home/pi/solar pull --ff-only` so it includes the FastAPI code and the top-level `requirements.txt`. The shared cache and log modules currently use absolute paths under `/home/pi/solar`. If you deploy elsewhere, update those paths as well as the commands below.
 3. Install the Python dependencies and create the log directory as the service user. The virtual environment uses the Raspberry Pi OS GPIO package.
 
    ```sh
-   sudo apt update
-   sudo apt install python3-venv python3-rpi.gpio
-   cd /home/pi/solar
-   python3 -m venv --system-site-packages .venv
-   .venv/bin/python -m pip install -r requirements.txt
+   sudo apt update && sudo apt install python3-venv python3-rpi.gpio
+   ```
+
+   Continue once both APT commands succeed:
+
+   ```sh
+   cd /home/pi/solar &&
+   python3 -m venv --system-site-packages .venv &&
+   .venv/bin/python -m pip install -r requirements.txt &&
    mkdir -p logs
    ```
 
 4. Set `HOST` in `shared/settings.py` to the hostname used by your radio and Mumble setup. If you are migrating an existing installation, make sure the service user can write `shared/solarcache.json` and `logs/`.
+
+### If APT says a release file is not valid yet
+
+Check the Pi's clock with `date -u` and `timedatectl status`. If it is behind, enable network time with `sudo timedatectl set-ntp true` and wait for the clock to show the correct date and time. If network time is unavailable, set the clock from a trusted time source before retrying APT.
+
+Rerun `sudo apt update` before installing `python3-venv`. A failed update can leave old package lists that point to a package version the repository no longer serves. Once `python3-venv` is installed, rerun the virtual environment command; it can reuse the `.venv` directory left by the failed attempt.
+
+### If Git refuses to overwrite a local `requirements.txt`
+
+The FastAPI update adds a tracked `requirements.txt`. If Git reports that a local untracked copy blocks the update, move that copy to a backup outside the checkout and pull again:
+
+```sh
+cd /home/pi/solar &&
+backup_dir=$(mktemp -d "$HOME/solar-requirements.XXXXXX") &&
+mv -- requirements.txt "$backup_dir/" &&
+printf 'Saved local requirements to %s/requirements.txt\n' "$backup_dir" &&
+git pull --ff-only &&
+.venv/bin/python -m pip install -r requirements.txt
+```
 
 ## Run the API
 
 From `/home/pi/solar`, start Uvicorn:
 
 ```sh
-.venv/bin/python -m uvicorn --app-dir shared solarwww.solarwww:app --host 127.0.0.1 --port 8000
+.venv/bin/python -m uvicorn --app-dir shared solarwww.solarwww:app --interface asgi3 --lifespan on --host 127.0.0.1 --port 8000
 ```
 
 In another shell on the Pi:
@@ -49,6 +72,18 @@ curl http://127.0.0.1:8000/api/renogyhistory
 ```
 
 Interactive API docs are at `http://127.0.0.1:8000/docs`. The API keeps the `/api` prefix used by the old deployment. History endpoints (`renogyhistory` and `panelhistory`) accept optional `/start` or `/start/end` segments as Unix epoch seconds and default to the last 24 hours. The existing webcam, radio, Mumble, and cache-setting controls still use GET.
+
+### If Uvicorn reports a missing `start_response` argument
+
+`start_response` is a WSGI argument. This error means Uvicorn loaded a WSGI application, which can happen if the Pi still has the old Flask version of `solarwww.py`. Stop the running server and check the app that Python imports from the checkout:
+
+```sh
+cd /home/pi/solar &&
+git pull --ff-only &&
+PYTHONPATH=shared .venv/bin/python -c 'import solarwww.solarwww as module; print(module.__file__); print(type(module.app))'
+```
+
+This should print `/home/pi/solar/solarwww/solarwww.py` and `<class 'fastapi.applications.FastAPI'>`. If you see a Flask app at that path even after pulling, check `git status --short` for a local copy of the old file before replacing it. Once the import is correct, restart Uvicorn using the command above. It requires the ASGI lifespan protocol so an incompatible app fails at startup.
 
 ### Connect an existing UI
 
@@ -68,7 +103,7 @@ After=network.target
 [Service]
 User=pi
 WorkingDirectory=/home/pi/solar
-ExecStart=/home/pi/solar/.venv/bin/python -m uvicorn --app-dir shared solarwww.solarwww:app --host 127.0.0.1 --port 8000
+ExecStart=/home/pi/solar/.venv/bin/python -m uvicorn --app-dir shared solarwww.solarwww:app --interface asgi3 --lifespan on --host 127.0.0.1 --port 8000
 Restart=on-failure
 
 [Install]
