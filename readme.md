@@ -61,25 +61,6 @@ dtparam=eth_led1=14
 
 These settings keep the serial port enabled for the Renogy controller, turn off Bluetooth, and switch off the on-board LEDs, which reduces power demand. Reboot to apply them.
 
-### If APT says a release file is not valid yet
-
-Check the Pi's clock with `date -u` and `timedatectl status`. If it is behind, enable network time with `sudo timedatectl set-ntp true` and wait for the clock to show the correct date and time. If network time is unavailable, set the clock from a trusted time source before retrying APT.
-
-Rerun `sudo apt update` before installing `python3-venv`. A failed update can leave old package lists that point to a package version the repository no longer serves. Once `python3-venv` is installed, rerun the virtual environment command; it can reuse the `.venv` directory left by the failed attempt.
-
-### If Git refuses to overwrite a local `requirements.txt`
-
-The FastAPI update adds a tracked `requirements.txt`. If Git reports that a local untracked copy blocks the update, move that copy to a backup outside the checkout and pull again:
-
-```sh
-cd /home/pi/solar &&
-backup_dir=$(mktemp -d "$HOME/solar-requirements.XXXXXX") &&
-mv -- requirements.txt "$backup_dir/" &&
-printf 'Saved local requirements to %s/requirements.txt\n' "$backup_dir" &&
-git pull --ff-only &&
-.venv/bin/python -m pip install -r requirements.txt
-```
-
 ## Run the API
 
 From `/home/pi/solar`, start Uvicorn:
@@ -97,18 +78,6 @@ curl http://127.0.0.1:8000/api/renogyhistory
 ```
 
 Interactive API docs are at `http://127.0.0.1:8000/docs`. The API keeps the `/api` prefix used by the old deployment. History endpoints (`renogyhistory` and `panelhistory`) accept optional `/start` or `/start/end` segments as Unix epoch seconds and default to the last 24 hours. The existing webcam, radio, Mumble, and cache-setting controls still use GET.
-
-### If Uvicorn reports a missing `start_response` argument
-
-`start_response` is a WSGI argument. This error means Uvicorn loaded a WSGI application, which can happen if the Pi still has the old Flask version of `solarwww.py`. Stop the running server and check the app that Python imports from the checkout:
-
-```sh
-cd /home/pi/solar &&
-git pull --ff-only &&
-PYTHONPATH=shared .venv/bin/python -c 'import solarwww.solarwww as module; print(module.__file__); print(type(module.app))'
-```
-
-This should print `/home/pi/solar/solarwww/solarwww.py` and `<class 'fastapi.applications.FastAPI'>`. If you see a Flask app at that path even after pulling, check `git status --short` for a local copy of the old file before replacing it. Once the import is correct, restart Uvicorn using the command above. It requires the ASGI lifespan protocol so an incompatible app fails at startup.
 
 ### Serve the web UI
 
