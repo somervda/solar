@@ -17,7 +17,7 @@ Solar Shed runs on a Raspberry Pi connected to a Renogy charge controller. It mo
 
 ## Set up a Raspberry Pi
 
-1. Follow the [Raspberry Pi setup notes](working/rpi-setup.md) to enable the hardware serial port without a serial login shell and to configure the daemon and optional Mumble and radio hardware. Run the daemon and API as the same user, with access to the serial port and GPIO.
+1. Follow the [Raspberry Pi setup notes](working/rpi-setup.md) to enable the hardware serial port without a serial login shell and to configure the daemon and optional Mumble and radio hardware. Run the daemon and API as the same user, with access to the serial port and GPIO. Then add the power-saving settings in [Reduce power demand](#reduce-power-demand) to `/boot/firmware/config.txt`.
 2. Clone the repository to `/home/pi/solar`. If you already have a checkout there, update it with `git -C /home/pi/solar pull --ff-only` so it includes the FastAPI code and the top-level `requirements.txt`. The shared cache and log modules currently use absolute paths under `/home/pi/solar`. If you deploy elsewhere, update those paths as well as the commands below.
 3. Install the Python dependencies and create the log directory as the service user. The virtual environment uses the Raspberry Pi OS GPIO package.
 
@@ -35,6 +35,31 @@ Solar Shed runs on a Raspberry Pi connected to a Renogy charge controller. It mo
    ```
 
 4. Set `HOST` in `shared/settings.py` to the hostname used by your radio and Mumble setup. If you are migrating an existing installation, make sure the service user can write `shared/solarcache.json` and `logs/`.
+
+### Reduce power demand
+
+Edit `/boot/firmware/config.txt` (on older Raspberry Pi OS releases this is `/boot/config.txt`) and add the following settings to the `[all]` section:
+
+```
+[all]
+enable_uart=1
+# Disable Blue Tooth
+dtoverlay=disable-bt
+
+# Disable the red Power LED (Rev 1.2)
+dtparam=pwr_led_trigger=none
+dtparam=pwr_led_activelow=off
+
+# Disable the green Activity LED
+dtparam=act_led_trigger=none
+dtparam=act_led_activelow=off
+
+# Disable the Ethernet port LEDs
+dtparam=eth_led0=14
+dtparam=eth_led1=14
+```
+
+These settings keep the serial port enabled for the Renogy controller, turn off Bluetooth, and switch off the on-board LEDs, which reduces power demand. Reboot to apply them.
 
 ### If APT says a release file is not valid yet
 
