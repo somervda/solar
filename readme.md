@@ -61,6 +61,22 @@ dtparam=eth_led1=14
 
 These settings keep the serial port enabled for the Renogy controller, turn off Bluetooth, and switch off the on-board LEDs, which reduces power demand. Reboot to apply them.
 
+#### Turn off USB on reboot
+
+The rig's USB hardware stays powered after boot and uses power continuously. Add a cron job to turn it off 10 seconds after each reboot. Open the cron file editor:
+
+```sh
+sudo crontab -e
+```
+
+Add the following line:
+
+```
+@reboot sleep 10 && echo '1-1' > /sys/bus/usb/drivers/usb/unbind
+```
+
+Save and exit. The job runs as root, so it can write to `/sys/bus/usb/drivers/usb/unbind` without extra permission changes. Verify with `lsusb` that the rig's USB device is no longer listed after the next reboot. To restore USB without rebooting, run `echo '1-1' | sudo tee /sys/bus/usb/drivers/usb/bind`.
+
 ## Run the API
 
 From `/home/pi/solar`, start Uvicorn:
