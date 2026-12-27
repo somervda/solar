@@ -18,6 +18,12 @@ _modeFloat = 0
 _lastBatteryCapacityRule = True
 _lastWebcamRunAtNightRule = True
 
+# If the webcam is cut off because battery capacity is too low, keeping it off for
+# this many cycles (one cycle is one minute) stops it flapping back on when the
+# controller reports the higher battery level available with the webcam off.
+_WEBCAM_LOW_POWER_COOLDOWN = 15
+_webcamLowPowerCooldown = 0
+
 
 def main():
     initialize()
@@ -82,6 +88,7 @@ def updateState():
     global _modeFloat
     global _lastBatteryCapacityRule
     global _lastWebcamRunAtNightRule
+    global _webcamLowPowerCooldown
 
     r = Renogy()
     if _loopCnt > 0:
@@ -113,6 +120,17 @@ def updateState():
     if r.batteryCapacity < sc.powerSaveLevel:
         # Battery Power is too low, turn off webcam
         info += "batteryCapacity "
+        webcamRule = False
+        # Start (or restart) the low power cooldown. The battery level rises
+        # when the webcam is switched off, so without this the webcam would
+        # flap back on and off every cycle while the level hovers around the
+        # power save threshold.
+        _webcamLowPowerCooldown = _WEBCAM_LOW_POWER_COOLDOWN
+    elif _webcamLowPowerCooldown > 0:
+        # Battery has recovered but the low power cooldown is still running,
+        # keep the webcam off until the cooldown expires
+        _webcamLowPowerCooldown -= 1
+        info += "lowPowerCooldown:" + str(_webcamLowPowerCooldown) + " "
         webcamRule = False
     if not sc.webcamRunAtNight and r.chargingMode == 0:
         # Looks like its night time because no power being generated
