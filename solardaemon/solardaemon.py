@@ -114,13 +114,14 @@ def updateState():
 
     # **** webcam power rules  ***
     sc = SolarCache()
-    # Set the basic rule of the webcam is normally on
-    webcamRule = True
+    # Start from the target state of webcam normally on, the rules below
+    # adjust it as needed
+    webcamTargetState = True
     info = ""
     if r.batteryCapacity < sc.powerSaveLevel:
         # Battery Power is too low, turn off webcam
         info += "batteryCapacity "
-        webcamRule = False
+        webcamTargetState = False
         # Start (or restart) the low power cooldown. The battery level rises
         # when the webcam is switched off, so without this the webcam would
         # flap back on and off every cycle while the level hovers around the
@@ -131,11 +132,11 @@ def updateState():
         # keep the webcam off until the cooldown expires
         _webcamLowPowerCooldown -= 1
         info += "lowPowerCooldown:" + str(_webcamLowPowerCooldown) + " "
-        webcamRule = False
+        webcamTargetState = False
     if not sc.webcamRunAtNight and r.chargingMode == 0:
         # Looks like its night time because no power being generated
         info += "webcamRunAtNight "
-        webcamRule = False
+        webcamTargetState = False
     if sc.webcamTurnOffTime is not None:
         currentHour = time.localtime(time.time()).tm_hour
         # Turn off time only valid between 6PM and 6AM (Note - based on local times, not gmt time)
@@ -144,12 +145,12 @@ def updateState():
             if (sc.webcamTurnOffTime >= 18 and (currentHour >= sc.webcamTurnOffTime or currentHour <= 6)) \
                     or (sc.webcamTurnOffTime <= 6 and (currentHour >= sc.webcamTurnOffTime)):
                 info += "webcamTurnOffTime:" + str(currentHour) + " "
-                webcamRule = False
+                webcamTargetState = False
     if sc.webcamExpiry is not None:
         if sc.webcamExpiry >= time.time():
             # Webcam expired still in future, overrides any other rules so leave on
             info += "webcamExpiryForcedOn "
-            webcamRule = True
+            webcamTargetState = True
         else:
             # webcam expiry is expired so clear it out (webcam is no longer being forced on)
             # webcam state is based on the other rules
@@ -158,11 +159,11 @@ def updateState():
 
     # Check if we need to change the webcam state
     sr = SolarRelay()
-    if sc.webcamOn != webcamRule:
+    if sc.webcamOn != webcamTargetState:
         print("Rule Fired: " + info)
         print(sc.webcamOn)
-        print(webcamRule)
-        if webcamRule:
+        print(webcamTargetState)
+        if webcamTargetState:
             sr.webcamOn()
         else:
             sr.webcamOff()
